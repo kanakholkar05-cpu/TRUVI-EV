@@ -91,7 +91,7 @@ def fig2_performance_comparison():
             name = row["Model"]
             # Short name for display
             if "TRUVI" in name:
-                short = "TRUVI-EV"
+                short = "TRUVI-EV\n(Ours)"
             else:
                 short = name.split(":")[0].strip()
             models.append(short)
@@ -104,10 +104,16 @@ def fig2_performance_comparison():
 
     fig, ax = plt.subplots(figsize=(14, 6))
     b1 = ax.bar(x - width, accs, width, label="Accuracy", color="#3498db", edgecolor="white")
-    b2 = ax.bar(x, f1_macs, width, label="F1 Macro", color="#e74c3c", edgecolor="white")
-    b3 = ax.bar(x + width, f1_ws, width, label="F1 Weighted", color="#2ecc71", edgecolor="white")
+    b2 = ax.bar(x, f1_macs, width, label="Macro-F1 ↑", color="#e74c3c", edgecolor="white")
+    b3 = ax.bar(x + width, f1_ws, width, label="Weighted-F1", color="#2ecc71", edgecolor="white")
 
-    # Highlight TRUVI-EV
+    # Highlight TRUVI-EV and add bar labels
+    for bars in (b1, b2, b3):
+        for bar in bars:
+            h = bar.get_height()
+            ax.text(bar.get_x() + bar.get_width() / 2, h + 0.015, f"{h:.3f}",
+                    ha="center", va="bottom", fontsize=7.5)
+
     for i, m in enumerate(models):
         if "TRUVI" in m:
             for b in [b1[i], b2[i], b3[i]]:
@@ -118,9 +124,9 @@ def fig2_performance_comparison():
     ax.set_title("Performance Comparison: Baselines vs TRUVI-EV (Test Set)",
                  fontsize=14, fontweight="bold")
     ax.set_xticks(x)
-    ax.set_xticklabels(models, rotation=25, ha="right", fontsize=10)
+    ax.set_xticklabels(models, rotation=0, ha="center", fontsize=10)
     ax.legend(loc="upper left")
-    ax.set_ylim(0, 1.05)
+    ax.set_ylim(0, 1.0)
     plt.tight_layout()
     plt.savefig(FIGURES_DIR / "fig2_performance_comparison.png", dpi=300, bbox_inches="tight")
     plt.savefig(FIGURES_DIR / "fig2_performance_comparison.pdf", bbox_inches="tight")
@@ -138,8 +144,9 @@ def fig3_reliability_gate():
         data = json.load(f)
 
     gate_vals = data["mean_gate_values"]
-    features = list(gate_vals.keys())
-    values = list(gate_vals.values())
+    sorted_items = sorted(gate_vals.items(), key=lambda kv: kv[1], reverse=True)
+    features = [k for k, _ in sorted_items]
+    values = [v for _, v in sorted_items]
 
     # Group colors
     group_colors = {}
@@ -153,27 +160,28 @@ def fig3_reliability_gate():
     colors = [group_colors[f] for f in features]
 
     fig, ax = plt.subplots(figsize=(10, 8))
-    y_pos = range(len(features))
+    y_pos = np.arange(len(features))
     bars = ax.barh(y_pos, values, color=colors, edgecolor="white", height=0.7)
+    ax.invert_yaxis()
 
     ax.set_yticks(y_pos)
-    ax.set_yticklabels([f.replace("_", " ") for f in features], fontsize=9)
-    ax.set_xlabel("Mean Gate Value (0 = suppressed, 1 = fully trusted)", fontsize=11)
+    ax.set_yticklabels([f.replace("_", " ").title() for f in features], fontsize=9)
+    ax.set_xlabel("Mean Gate Value (Learned Amplification Factor)", fontsize=11)
     ax.set_title("TRUVI-EV Reliability Gate — Learned Feature Importance",
                  fontsize=14, fontweight="bold")
-    ax.set_xlim(0, 1)
+    ax.set_xlim(0, max(0.62, max(values) + 0.04))
     ax.axvline(x=0.5, color="gray", linestyle="--", alpha=0.5, label="Threshold 0.5")
 
     # Value labels
     for bar, val in zip(bars, values):
-        ax.text(bar.get_width() + 0.01, bar.get_y() + bar.get_height()/2,
+        ax.text(bar.get_width() + 0.006, bar.get_y() + bar.get_height()/2,
                 f"{val:.3f}", va="center", fontsize=8)
 
     # Legend
     legend_patches = [
         mpatches.Patch(color="#3498db", label="NLI"),
         mpatches.Patch(color="#2ecc71", label="Similarity"),
-        mpatches.Patch(color="#f39c12", label="Reliability"),
+        mpatches.Patch(color="#f39c12", label="Retrieval/Reliability"),
         mpatches.Patch(color="#e74c3c", label="Agreement"),
     ]
     ax.legend(handles=legend_patches, loc="lower right")
@@ -186,39 +194,39 @@ def fig3_reliability_gate():
 
 
 def fig4_confusion_matrix():
-    """Confusion matrix heatmap for TRUVI-EV."""
-    report_path = REPORTS_DIR / "error_analysis.json"
-    if not report_path.exists():
-        # Try training_results.json as fallback
-        report_path = REPORTS_DIR / "training_results.json"
-        if not report_path.exists():
-            print("  [SKIP] fig4 — no results file found")
-            return
+    """Confusion matrix heatmap for TRUVI-EV (Test Set)."""
+    cm = None
+    title_suffix = "Test Set"
+    report_path = REPORTS_DIR / "training_results.json"
+    if report_path.exists():
         with open(report_path) as f:
             data = json.load(f)
-        # Find TRUVI-EV confusion matrix in test results
-        cm = None
         for r in data.get("test_results", []):
             if "TRUVI" in r.get("model", ""):
                 cm = np.array(r["confusion_matrix"])
                 break
-        if cm is None:
-            print("  [SKIP] fig4 — TRUVI-EV results not found")
+
+    if cm is None:
+        err_path = REPORTS_DIR / "error_analysis.json"
+        if not err_path.exists():
+            print("  [SKIP] fig4 — no results file found")
             return
-        title_suffix = "Test Set"
-    else:
-        with open(report_path) as f:
+        with open(err_path) as f:
             data = json.load(f)
         cm = np.array(data["confusion_matrix"])
-        title_suffix = "Validation Set"
+        title_suffix = "Test Set" if data.get("split") == "test" else "Validation Set"
+
+    row_sums = cm.sum(axis=1, keepdims=True)
+    cm_norm = np.divide(cm, np.where(row_sums == 0, 1, row_sums))
 
     fig, ax = plt.subplots(figsize=(8, 6))
-    im = ax.imshow(cm, interpolation="nearest", cmap="Blues")
-    plt.colorbar(im)
+    im = ax.imshow(cm_norm, interpolation="nearest", cmap="Blues", vmin=0.0, vmax=1.0)
+    cbar = plt.colorbar(im)
+    cbar.set_label("Row-normalized frequency", fontsize=11)
     ax.set_xticks(range(3))
     ax.set_yticks(range(3))
-    ax.set_xticklabels(LABEL_NAMES, fontsize=11)
-    ax.set_yticklabels(LABEL_NAMES, fontsize=11)
+    ax.set_xticklabels([l.title() for l in LABEL_NAMES], fontsize=11)
+    ax.set_yticklabels([l.title() for l in LABEL_NAMES], fontsize=11)
     ax.set_xlabel("Predicted Label", fontsize=12)
     ax.set_ylabel("True Label", fontsize=12)
     ax.set_title(f"TRUVI-EV Confusion Matrix ({title_suffix})",
@@ -226,9 +234,10 @@ def fig4_confusion_matrix():
 
     for i in range(3):
         for j in range(3):
-            ax.text(j, i, f"{cm[i][j]:,}", ha="center", va="center",
-                    color="white" if cm[i][j] > cm.max()/2 else "black",
-                    fontsize=13, fontweight="bold")
+            ax.text(j, i, f"{cm[i][j]:,}\n({cm_norm[i][j]*100:.1f}%)",
+                    ha="center", va="center",
+                    color="white" if cm_norm[i][j] > 0.5 else "black",
+                    fontsize=11, fontweight="bold")
 
     plt.tight_layout()
     plt.savefig(FIGURES_DIR / "fig4_confusion_matrix.png", dpi=300, bbox_inches="tight")
@@ -238,40 +247,49 @@ def fig4_confusion_matrix():
 
 
 def fig5_ablation():
-    """Horizontal bar chart for ablation study."""
+    """Side-by-side horizontal bar charts for ablation study (Test Set)."""
     csv_path = TABLES_DIR / "ablation_results.csv"
     if not csv_path.exists():
         print("  [SKIP] fig5 — ablation_results.csv not found")
         return
 
-    exps, f1_macs, prec_macs, rec_macs = [], [], [], []
+    exps, f1_macs, accs = [], [], []
     with open(csv_path) as f:
         reader = csv.DictReader(f)
         for row in reader:
             exps.append(row["Experiment"])
             f1_macs.append(float(row["F1_Macro"]))
-            prec_macs.append(float(row.get("Precision_Macro", 0)))
-            rec_macs.append(float(row.get("Recall_Macro", 0)))
+            accs.append(float(row["Accuracy"]))
 
     colors = ["#3498db"] + ["#e74c3c"] * (len(exps) - 1)
+    y_pos = np.arange(len(exps))
 
-    fig, ax = plt.subplots(figsize=(11, 7))
-    y_pos = range(len(exps))
-    bars = ax.barh(y_pos, f1_macs, color=colors, edgecolor="white", height=0.6)
-    ax.set_yticks(y_pos)
-    ax.set_yticklabels(exps, fontsize=10)
-    ax.set_xlabel("F1 Macro Score", fontsize=12)
-    ax.set_title("Ablation Study — Signal Contribution Analysis",
-                 fontsize=14, fontweight="bold")
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6))
 
-    for bar, val in zip(bars, f1_macs):
-        ax.text(bar.get_width() + 0.003, bar.get_y() + bar.get_height()/2,
-                f"{val:.4f}", va="center", fontsize=9, fontweight="bold")
-
-    # Reference line for full model
+    bars1 = ax1.barh(y_pos, f1_macs, color=colors, edgecolor="white", height=0.6)
+    ax1.set_yticks(y_pos)
+    ax1.set_yticklabels(exps, fontsize=10)
+    ax1.set_xlabel("Macro-F1 Score ↑", fontsize=11)
+    ax1.set_title("Ablation: Macro-F1 Comparison", fontsize=12, fontweight="bold")
+    for bar, val in zip(bars1, f1_macs):
+        ax1.text(bar.get_width() + 0.003, bar.get_y() + bar.get_height()/2,
+                 f"{val:.4f}", va="center", fontsize=9, fontweight="bold")
     if f1_macs:
-        ax.axvline(x=f1_macs[0], color="#3498db", linestyle="--", alpha=0.4)
+        ax1.axvline(x=f1_macs[0], color="#3498db", linestyle="--", alpha=0.5)
 
+    bars2 = ax2.barh(y_pos, accs, color=colors, edgecolor="white", height=0.6)
+    ax2.set_yticks(y_pos)
+    ax2.set_yticklabels(exps, fontsize=10)
+    ax2.set_xlabel("Accuracy", fontsize=11)
+    ax2.set_title("Ablation: Accuracy Comparison", fontsize=12, fontweight="bold")
+    for bar, val in zip(bars2, accs):
+        ax2.text(bar.get_width() + 0.006, bar.get_y() + bar.get_height()/2,
+                 f"{val:.4f}", va="center", fontsize=9, fontweight="bold")
+    if accs:
+        ax2.axvline(x=accs[0], color="#3498db", linestyle="--", alpha=0.5)
+
+    plt.suptitle("Ablation Study — Signal Contribution Analysis (Test Set)",
+                 fontsize=14, fontweight="bold", y=1.01)
     plt.tight_layout()
     plt.savefig(FIGURES_DIR / "fig5_ablation.png", dpi=300, bbox_inches="tight")
     plt.savefig(FIGURES_DIR / "fig5_ablation.pdf", bbox_inches="tight")

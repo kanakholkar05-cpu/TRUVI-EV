@@ -602,6 +602,8 @@ class TRUVIVerifierEngine:
         self.scaler_mean = None
         self.scaler_scale = None
         self.feature_names = None
+        self.class_multipliers = None
+        self.model_input_dim = 17
         self.gate_values_ref = {}
         self.nli_model = None
         self.model_loaded = False
@@ -617,13 +619,22 @@ class TRUVIVerifierEngine:
             if ckpt_path.exists():
                 ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
                 arch = ckpt.get("architecture", {"input_dim": 17, "hidden_dims": [128, 64, 32], "num_classes": 3})
-                self.truvi_model = ReliabilityGatedMLP(arch["input_dim"], arch["hidden_dims"], arch["num_classes"])
+                self.model_input_dim = int(arch.get("input_dim", 17))
+                residual_gate = bool(arch.get("residual_gate", False))
+                self.truvi_model = ReliabilityGatedMLP(
+                    self.model_input_dim,
+                    arch["hidden_dims"],
+                    arch["num_classes"],
+                    residual_gate=residual_gate,
+                )
                 self.truvi_model.load_state_dict(ckpt["model_state_dict"])
                 self.truvi_model.eval()
 
-                self.scaler_mean = np.array(ckpt.get("scaler_mean", [0.0] * 17), dtype=np.float32)
-                self.scaler_scale = np.array(ckpt.get("scaler_scale", [1.0] * 17), dtype=np.float32)
+                self.scaler_mean = np.array(ckpt.get("scaler_mean", [0.0] * self.model_input_dim), dtype=np.float32)
+                self.scaler_scale = np.array(ckpt.get("scaler_scale", [1.0] * self.model_input_dim), dtype=np.float32)
                 self.feature_names = ckpt.get("feature_names", [])
+                mult = ckpt.get("class_multipliers")
+                self.class_multipliers = np.array(mult, dtype=np.float32) if mult is not None else None
                 self.model_loaded = True
                 print("✓ TRUVI-EV ReliabilityGatedMLP loaded successfully.")
             else:
@@ -783,10 +794,15 @@ class TRUVIVerifierEngine:
         claim_lower = claim_text.lower().strip()
         passages = []
 
-        # 1. Tier 1: Curated Fact Registry match with weighted phrase detection
+        # 1. Tier 1: Curated Fact Registry match with anchor-entity + weighted phrase detection
         best_match_entry = None
         best_match_score = 0
         for item in FACT_KNOWLEDGE_BASE:
+            anchor = item["keywords"][0].lower()
+            anchor_ok = (anchor in claim_lower) or (anchor.endswith("s") and anchor[:-1] in claim_lower)
+            if not anchor_ok:
+                continue
+
             score = 0
             for kw in item["keywords"]:
                 kw_l = kw.lower()
@@ -1050,18 +1066,30 @@ class TRUVIVerifierEngine:
         signals_pack = self.compute_all_signals(claim_text, evidence)
         f17 = signals_pack["features_17"]
 
-        # 3. Model Reliability-Gating (g = σ(W_g x + b_g))
+        # 3. Model Reliability-Gating (g = σ(W_g x + b_g)) & Neural Probs
         gate_activations = {}
         gate_summary = {}
+        neural_probs = None
         if self.truvi_model is not None and self.model_loaded:
             try:
                 import torch
-                feat_norm = (f17 - self.scaler_mean) / np.maximum(self.scaler_scale, 1e-6)
+                from src.fusion.train import augment_features
+                feat_vec = augment_features(f17.reshape(1, -1))[0] if self.model_input_dim == 23 else f17
+                feat_norm = (feat_vec - self.scaler_mean) / np.maximum(self.scaler_scale, 1e-6)
                 with torch.no_grad():
                     logits, gate = self.truvi_model(torch.FloatTensor(feat_norm).unsqueeze(0))
                     g_vals = gate.numpy()[0]
+                    probs_np = torch.softmax(logits, dim=1).numpy()[0]
+                    if self.class_multipliers is not None:
+                        probs_cal = probs_np * self.class_multipliers
+                        probs_np = probs_cal / np.maximum(probs_cal.sum(), 1e-8)
+                    neural_probs = {
+                        "SUPPORTED": round(float(probs_np[0]), 4),
+                        "CONTRADICTED": round(float(probs_np[1]), 4),
+                        "UNVERIFIED": round(float(probs_np[2]), 4),
+                    }
 
-                names = self.feature_names or [f"feat_{i}" for i in range(17)]
+                names = self.feature_names or [f"feat_{i}" for i in range(len(g_vals))]
                 for i, name in enumerate(names):
                     gate_activations[name] = float(g_vals[i])
 
@@ -1166,10 +1194,33 @@ class TRUVIVerifierEngine:
                 short_reason = f"Contradicted: Evidence moderately leans in contradiction against: '{contradicted_part}'."
                 action_advisory = f"⚠️ LIKELY FALSE: Contradicted by {proving_resource['source']}. Right statement: \"{right_statement}\""
             else:
-                verdict = "UNVERIFIED"
-                confidence = 0.55
-                short_reason = f"Unverified: Signals are conflicting ({k_con} contradictory vs {k_ent} supporting passages)."
-                action_advisory = "🔍 CONFLICTING EVIDENCE: Sources disagree; requires domain-specific review."
+                if neural_probs is not None:
+                    best_lbl = max(neural_probs, key=neural_probs.get)
+                    best_p = neural_probs[best_lbl]
+                    if best_p >= 0.65 and best_lbl in ("SUPPORTED", "CONTRADICTED"):
+                        verdict = best_lbl
+                        confidence = round(float(best_p), 4)
+                        if verdict == "CONTRADICTED":
+                            contradiction_details = extract_contradiction_details(claim_text, evidence, best_match_entry)
+                            contradicted_part = contradiction_details["contradicted_part"]
+                            proving_resource = contradiction_details["proving_resource"]
+                            right_statement = contradiction_details["right_statement"]
+                            short_reason = f"Contradicted: Neural reliability-gated classifier flags contradiction ({best_p:.1%}) against '{contradicted_part}'."
+                            action_advisory = f"⚠️ LIKELY FALSE: Refuted by {proving_resource['source']}. Right statement: \"{right_statement}\""
+                        else:
+                            short_reason = f"Supported: Neural reliability-gated classifier resolves mixed evidence in favor ({best_p:.1%})."
+                            action_advisory = "✅ MODERATELY SUPPORTED: Verified by reliability-gated fusion."
+                            right_statement = claim_text
+                    else:
+                        verdict = "UNVERIFIED"
+                        confidence = round(max(0.55, float(neural_probs.get("UNVERIFIED", 0.55))), 4)
+                        short_reason = f"Unverified: Signals are conflicting ({k_con} contradictory vs {k_ent} supporting passages)."
+                        action_advisory = "🔍 CONFLICTING EVIDENCE: Sources disagree; requires domain-specific review."
+                else:
+                    verdict = "UNVERIFIED"
+                    confidence = 0.55
+                    short_reason = f"Unverified: Signals are conflicting ({k_con} contradictory vs {k_ent} supporting passages)."
+                    action_advisory = "🔍 CONFLICTING EVIDENCE: Sources disagree; requires domain-specific review."
 
         elapsed_ms = int((time.time() - t0) * 1000)
 
@@ -1243,9 +1294,10 @@ class TRUVIVerifierEngine:
             "gate_activations_full": gate_activations,
             "evidence": signals_pack["evidence"],
             "model_status": {
-                "architecture": "Reliability-Gated Multi-Signal MLP (17 Features)",
+                "architecture": f"Reliability-Gated Multi-Signal MLP ({self.model_input_dim} Features)",
                 "weights_loaded": self.model_loaded,
-                "nli_engine": "cross-encoder/nli-deberta-v3-base"
+                "nli_engine": "cross-encoder/nli-deberta-v3-base",
+                "neural_probs": neural_probs,
             }
         }
         return payload

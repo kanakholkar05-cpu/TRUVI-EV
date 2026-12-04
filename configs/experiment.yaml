@@ -10,11 +10,11 @@ retrieval:
   chunk_overlap: 64  # tokens
 
 training:
-  batch_size: 32
+  batch_size: 64
   learning_rate: 0.001
-  max_epochs: 100
-  early_stopping_patience: 10
-  validation_split: 0.2  # from training set
+  max_epochs: 30
+  early_stopping_patience: 15
+  validation_split: 0.15  # 85%/15% response-level split from training set
 
 evaluation:
   metrics:

@@ -1,0 +1,18 @@
+
+\begin{table}[htbp]
+\caption{Ablation Study Results (Test Set)}
+\label{tab:ablation}
+\centering
+\begin{tabular}{lccccc}
+\hline
+\textbf{Experiment} & \textbf{Feat.} & \textbf{Acc.} & \textbf{F1\textsubscript{M}} $\uparrow$ & \textbf{F1\textsubscript{S}} & \textbf{F1\textsubscript{C}} \\
+\hline
+\textbf{A1: Full TRUVI-EV} & 17 & 0.8164 & 0.366 & 0.9024 & 0.1766 \\
+A2: w/o Reliability & 13 & 0.8647 & 0.3675 & 0.929 & 0.1735 \\
+A3: w/o Agreement & 13 & 0.8394 & 0.3649 & 0.9155 & 0.1792 \\
+A4: w/o Similarity & 13 & 0.8408 & 0.3646 & 0.9163 & 0.1775 \\
+A5: w/o NLI & 12 & 0.8285 & 0.3582 & 0.9094 & 0.1653 \\
+A6: w/o Gate (Plain MLP) & 17 & 0.8025 & 0.3763 & 0.8943 & 0.1398 \\
+\hline
+\end{tabular}
+\end{table}

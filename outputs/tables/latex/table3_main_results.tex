@@ -1,0 +1,18 @@
+
+\begin{table*}[htbp]
+\caption{Main Benchmark Results on RAGTruth Test Set}
+\label{tab:main_results}
+\centering
+\begin{tabular}{lcccccccc}
+\hline
+\textbf{Model} & \textbf{Acc.} & \textbf{Bal.Acc.} & \textbf{Prec\textsubscript{M}} & \textbf{Rec\textsubscript{M}} & \textbf{F1\textsubscript{M}} $\uparrow$ & \textbf{F1\textsubscript{W}} & \textbf{F1\textsubscript{S}} & \textbf{F1\textsubscript{C}} \\
+\hline
+B1: Similarity Only (LR) & 0.4274 & 0.4231 & 0.3512 & 0.4231 & 0.2592 & 0.5495 & 0.595 & 0.1018 \\
+B2: NLI Only (LR) & 0.1302 & 0.3649 & 0.346 & 0.3649 & 0.116 & 0.1529 & 0.1583 & 0.0833 \\
+B3: NLI+Similarity (LR) & 0.3809 & 0.4171 & 0.3538 & 0.4171 & 0.2475 & 0.5007 & 0.5404 & 0.1067 \\
+B4: Fixed Weighted Fusion & 0.1333 & 0.3624 & 0.3687 & 0.3624 & 0.1167 & 0.1537 & 0.1592 & 0.0818 \\
+B5: All Signals (LR) & 0.4484 & 0.4477 & 0.3612 & 0.4477 & 0.2814 & 0.5666 & 0.6113 & 0.1226 \\
+\textbf{TRUVI-EV (Ours)} & \textbf{0.8898} & \textbf{0.3909} & \textbf{0.369} & \textbf{0.3909} & \textbf{0.3796} & \textbf{0.8644} & \textbf{0.9425} & \textbf{0.1964} \\
+\hline
+\end{tabular}
+\end{table*}
